@@ -77,4 +77,6 @@ int opal_get_ranges_params(struct crypt_device *cd,
 			 struct crypt_hw_opal_range *opal_ranges,
 			 size_t opal_ranges_count);
 
+int opal_check_pin_size(struct crypt_device *cd, size_t pin_size);
+
 #endif

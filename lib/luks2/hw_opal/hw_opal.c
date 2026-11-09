@@ -2109,3 +2109,17 @@ int opal_get_ranges_params(struct crypt_device *cd,
 	return -ENOTSUP;
 }
 #endif
+
+/*
+ * TCG Storage Architecture Core Specification limits the C_PIN password
+ * (used for PSID, Admin and user authorities) to 32 bytes.
+ */
+int opal_check_pin_size(struct crypt_device *cd, size_t pin_size)
+{
+	if (pin_size <= OPAL_PIN_MAX_LEN)
+		return 0;
+
+	log_err(cd, _("OPAL password or key is too long, maximum length is %d bytes."),
+		OPAL_PIN_MAX_LEN);
+	return -EINVAL;
+}
