@@ -169,6 +169,10 @@ if [ -z "$CRYPTSETUP_TOKENS_PATH" ]; then
 	CRYPTSETUP_EXTERNAL_PATH_PARAM=
 else
 	CRYPTSETUP_EXTERNAL_PATH_PARAM="--external-tokens-path $CRYPTSETUP_TOKENS_PATH"
+	# systemd-cryptenroll validates the new token through libcryptsetup token plugin.
+	# Do not let it load plugin installed in the system, it is linked to a different
+	# version of libsystemd-shared and these cannot be mixed in one process.
+	export SYSTEMD_CRYPTSETUP_TOKEN_PATH=$CRYPTSETUP_TOKENS_PATH
 fi
 
 dd if=/dev/zero of=$IMG bs=1M count=32 >/dev/null 2>&1
