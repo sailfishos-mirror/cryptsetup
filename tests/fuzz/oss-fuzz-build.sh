@@ -56,9 +56,7 @@ last_commit zlib
 [ ! -d xz ] && git clone -q --depth 1 https://github.com/tukaani-project/xz
 last_commit xz
 
-# Master branch is broken, use json-c-0.19 for now
-[ ! -d json-c ] && git clone -q --depth 1 --branch json-c-0.19 https://github.com/json-c/json-c.git
-#[ ! -d json-c ] && git clone -q --depth 1 https://github.com/json-c/json-c.git
+[ ! -d json-c ] && git clone -q --depth 1 https://github.com/json-c/json-c.git
 last_commit json-c
 
 [ ! -d lvm2 ] && git clone -q --depth 1 https://gitlab.com/lvmteam/lvm2
@@ -114,7 +112,7 @@ cd ../..
 
 cd lvm2
 ./configure --prefix="$DEPS_PATH" --enable-static_link --disable-udev_sync --enable-pkgconfig --disable-selinux
-make -j libdm.device-mapper
+make -j -C libdm ioctl/libdevmapper.a
 make -C libdm install_static install_pkgconfig install_include
 cd ..
 
