@@ -7,6 +7,7 @@
  */
 
 #include <string.h>
+#include <pthread.h>
 #include <sys/mman.h>
 #include "internal.h"
 
@@ -16,6 +17,88 @@ struct safe_allocation {
 	char data[0] __attribute__((aligned(8)));
 };
 #define OVERHEAD offsetof(struct safe_allocation, data)
+
+/*
+ * Memory locks apply to whole pages and do not nest, but small allocations
+ * share pages. Count locked allocations per page and unlock the page
+ * only if the last one is released.
+ *
+ * The table is indexed by a hash of the page number. A collision of two pages
+ * can only keep a page locked for a longer time, it never unlocks a used page.
+ */
+#define SAFE_PAGES 1024
+static unsigned int safe_pages[SAFE_PAGES];
+static pthread_mutex_t safe_pages_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+static unsigned int *safe_page_count(uintptr_t page, size_t pagesize)
+{
+	uintptr_t n = page / pagesize;
+
+	/* Mix in upper bits, malloc arenas are aligned to large boundaries. */
+	n ^= (n >> 10) ^ (n >> 20);
+
+	return &safe_pages[n % SAFE_PAGES];
+}
+
+static void safe_page_put(uintptr_t page, size_t pagesize)
+{
+	unsigned int *count = safe_page_count(page, pagesize);
+
+	if (--(*count) == 0)
+		munlock((void *)page, pagesize);
+}
+
+/* Only the first and the last page can be shared with other allocations. */
+static void safe_pages_range(const struct safe_allocation *alloc, size_t pagesize,
+			     uintptr_t *first, uintptr_t *last)
+{
+	uintptr_t start = (uintptr_t)alloc;
+
+	*first = start - start % pagesize;
+	start += alloc->size + OVERHEAD - 1;
+	*last = start - start % pagesize;
+}
+
+static void safe_lock(struct safe_allocation *alloc)
+{
+	size_t pagesize = crypt_getpagesize();
+	uintptr_t first, last;
+
+	safe_pages_range(alloc, pagesize, &first, &last);
+
+	pthread_mutex_lock(&safe_pages_mutex);
+
+	/* Ignore failure if it is over limit. */
+	if (!mlock(alloc, alloc->size + OVERHEAD)) {
+		(*safe_page_count(first, pagesize))++;
+		if (last != first)
+			(*safe_page_count(last, pagesize))++;
+		alloc->locked = true;
+	}
+
+	pthread_mutex_unlock(&safe_pages_mutex);
+}
+
+static void safe_unlock(struct safe_allocation *alloc)
+{
+	size_t pagesize = crypt_getpagesize();
+	uintptr_t first, last;
+
+	safe_pages_range(alloc, pagesize, &first, &last);
+
+	if (last - first > pagesize)
+		munlock((void *)(first + pagesize), last - first - pagesize);
+
+	pthread_mutex_lock(&safe_pages_mutex);
+
+	safe_page_put(first, pagesize);
+	if (last != first)
+		safe_page_put(last, pagesize);
+
+	pthread_mutex_unlock(&safe_pages_mutex);
+
+	alloc->locked = false;
+}
 
 /*
  * Replacement for memset(s, 0, n) on stack that can be optimized out
@@ -53,9 +136,7 @@ void *crypt_safe_alloc(size_t size)
 	crypt_backend_memzero(alloc, size + OVERHEAD);
 	alloc->size = size;
 
-	/* Ignore failure if it is over limit. */
-	if (!mlock(alloc, size + OVERHEAD))
-		alloc->locked = true;
+	safe_lock(alloc);
 
 	/* coverity[leaked_storage] */
 	return &alloc->data;
@@ -75,10 +156,8 @@ void crypt_safe_free(void *data)
 
 	crypt_backend_memzero(data, alloc->size);
 
-	if (alloc->locked) {
-		munlock(alloc, alloc->size + OVERHEAD);
-		alloc->locked = false;
-	}
+	if (alloc->locked)
+		safe_unlock(alloc);
 
 	s = (volatile size_t *)&alloc->size;
 	*s = 0x55aa55aa;
