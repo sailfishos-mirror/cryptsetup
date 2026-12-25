@@ -440,8 +440,8 @@ static int LUKS2_keyslot_validate(struct crypt_device *cd, json_object *hdr_keys
 	if (!(jobj_key_size = json_contains(cd, hdr_keyslot, key, "Keyslot", "key_size", json_type_int)))
 		return 1;
 
-	/* enforce uint32_t type */
-	if (!validate_json_uint32(jobj_key_size)) {
+	/* enforce uint32_t type, key cannot be empty */
+	if (!validate_json_uint32(jobj_key_size) || !crypt_jobj_get_uint32(jobj_key_size)) {
 		log_dbg(cd, "Illegal field \"key_size\":%s.",
 			json_object_get_string(jobj_key_size));
 		return 1;
